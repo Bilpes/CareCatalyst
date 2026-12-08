@@ -1,0 +1,52 @@
+# CareCatalyst non-secret application configuration.
+# Secrets NEVER live in this file: they come from environment variables
+# (.env locally, an approved secret manager in production) and are referenced
+# by name. Loaded by apps/api/settings.py.
+
+app:
+  name: CareCatalyst
+  version: "0.1.0"
+  phase: "1"            # Phase 0+1: local foundation + core platform
+  api_prefix: /api
+
+session:
+  cookie_name: cc_session
+  secure: false         # local development runs on plain HTTP on localhost
+  same_site: lax
+
+uploads:
+  allowed_extensions: [pdf, docx, xlsx, pptx, txt, md, csv]
+  max_size_mb: 50
+  # Interface exists; "none" means validation-only (type/size/signature checks).
+  # An approved scanner (e.g. ClamAV) can be wired in before Phase 2 ingestion.
+  malware_scanner: none
+
+storage:
+  documents_dir: documents   # subdirectory of CC_STORAGE_ROOT
+
+audit:
+  retention_days: null       # null = keep everything; D-07 retention policy is OPEN
+
+jobs:
+  poll_interval_seconds: 2
+  max_attempts: 3
+  backoff_seconds: 5
+
+classifications: [public, synthetic, internal, confidential, restricted]
+
+notifications:
+  email_mode: mock         # V1: email is mock-only; nothing is sent externally
+  smtp: null
+
+voice:
+  enabled: false           # optional in V1 per blueprint v1.1
+
+demo_factory:
+  enabled: false           # sandbox controls must be implemented and tested first
+
+features:
+  executive_dashboard: false   # Phase 6
+  talent_intelligence: false   # Phase 4
+
+opportunity:
+  stages_hint: blueprint-v1.1   # canonical state machine lives in domain/sales/state_machine.py

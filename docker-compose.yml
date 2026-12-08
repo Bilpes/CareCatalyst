@@ -1,0 +1,157 @@
+# CareCatalyst — local-first development stack (blueprint v1.1).
+#
+# Default startup (SQL Server + Qdrant + API + frontend):
+#   docker compose up -d
+# Optional profiles (off by default, per blueprint v1.1 resource guidance):
+#   docker compose --profile llm up -d ollama     # local model runtime
+#   docker compose --profile mail up -d           # mail capture (later phases)
+#
+# The one-shot `migrator` creates the database, least-privilege logins, runs
+# migrations, seeds roles/permissions/admin and initialises the Qdrant
+# collection. The API starts only after it succeeds.
+
+name: carecatalyst
+
+services:
+  migrator:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/api.Dockerfile
+    command:
+      ["python", "-m", "apps.api.bootstrap", "--wait-sql", "--bootstrap",
+       "--migrate", "--seed", "--init-qdrant"]
+    env_file: .env
+    environment:
+      SQLSERVER_HOST: sqlserver
+      QDRANT_URL: http://qdrant:6333
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    restart: "no"
+    mem_limit: 512m
+    networks: [carecatalyst]
+
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/api.Dockerfile
+    env_file: .env
+    environment:
+      SQLSERVER_HOST: sqlserver
+      QDRANT_URL: http://qdrant:6333
+      # The runtime container must never hold the SA credential: bootstrap and
+      # migrations are finished by the one-shot migrator before this starts.
+      MSSQL_SA_PASSWORD: ""
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - carecatalyst_documents:/data/documents
+      - carecatalyst_logs:/data/logs
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request as u; u.urlopen('http://localhost:8000/health/ready')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 768m
+    networks: [carecatalyst]
+
+  frontend:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 256m
+    networks: [carecatalyst]
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env (see .env.example)}
+    ports:
+      - "127.0.0.1:1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL",
+             "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    restart: unless-stopped
+    mem_limit: 3g
+    networks: [carecatalyst]
+
+  qdrant:
+    image: qdrant/qdrant:1.12.5
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c '</dev/tcp/127.0.0.1/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [carecatalyst]
+
+  ollama:
+    image: ollama/ollama:0.5.4
+    profiles: ["llm"]
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c '</dev/tcp/127.0.0.1/11434'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 6g
+    networks: [carecatalyst]
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    profiles: ["mail"]
+    ports:
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+    mem_limit: 128m
+    networks: [carecatalyst]
+
+volumes:
+  sqlserver_data:
+  qdrant_data:
+  ollama_models:
+  carecatalyst_documents:
+  carecatalyst_logs:
+
+networks:
+  carecatalyst:
+    driver: bridge

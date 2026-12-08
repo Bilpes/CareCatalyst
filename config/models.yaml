@@ -1,0 +1,30 @@
+# CareCatalyst LLM gateway configuration (non-secret).
+# Mirrors the blueprint v1.1 "Required LLM gateway contract".
+# Values in ${...} are resolved from environment variables at load time;
+# the referenced variables must exist in .env (see .env.example).
+
+llm:
+  # Default provider for local development is the deterministic mock.
+  # Switch to "ollama" once a model has been pulled and benchmarked.
+  default_provider: ${LLM_DEFAULT_PROVIDER:mock}
+  providers:
+    ollama:
+      base_url: ${OLLAMA_BASE_URL:http://ollama:11434}
+      model: ${OLLAMA_MODEL:}
+    gemini:
+      model: ${GEMINI_MODEL:}
+      api_key_env: GEMINI_API_KEY
+    mock:
+      enabled: true
+  embeddings:
+    default_provider: mock
+    mock_dimensions: 384
+  policy:
+    # Data classifications that may be sent to an EXTERNAL hosted provider.
+    # Anything not in this list never leaves local providers; the check runs
+    # BEFORE prompt construction and any network transmission.
+    external_allowed_for: [public, synthetic]
+    confidential_default: ollama
+    # Never allow a confidential data classification to fail over to an
+    # external provider. Local -> local/mock fallback only.
+    fallback_on_provider_error: mock

@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (lint, migrations, tests on SQL Server)
+    runs-on: ubuntu-latest
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: "Ci-CI-Passw0rd!x"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost
+          -U sa -P 'Ci-CI-Passw0rd!x' -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 10s --health-timeout 5s --health-retries 30
+          --health-start-period 40s
+      qdrant:
+        image: qdrant/qdrant:1.12.5
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "timeout 2 bash -c '</dev/tcp/127.0.0.1/6333'"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      APP_SESSION_SECRET: ci-session-secret-ci-session-secret-0123456789
+      SQLSERVER_PASSWORD: Ci-CI-App-Passw0rd!
+      SQLSERVER_MIGRATE_PASSWORD: Ci-CI-Mig-Passw0rd!
+      CC_ADMIN_EMAIL: admin@ci.local
+      CC_ADMIN_NAME: CI Admin
+      CC_ADMIN_INITIAL_PASSWORD: Ci-Admin-Passw0rd!
+      CC_STORAGE_ROOT: /tmp/cc-storage
+      CC_LOG_DIR: /tmp/cc-logs
+      QDRANT_URL: http://localhost:6333
+      OLLAMA_BASE_URL: http://localhost:11434
+      CC_DISABLE_WORKER: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Validate compose file + .env.example completeness
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          echo "compose file and .env.example validate cleanly"
+
+      - name: Create test database + least-privilege logins (as SA)
+        run: |
+          python - <<'PY'
+          import pymssql
+          conn = pymssql.connect(server="localhost", user="sa",
+                                 password="Ci-CI-Passw0rd!", database="master")
+          conn.autocommit(True)
+          cur = conn.cursor()
+          for stmt in [
+              "IF DB_ID('cc_test') IS NULL CREATE DATABASE cc_test",
+              "IF SUSER_ID('cc_migrate') IS NULL CREATE LOGIN cc_migrate WITH PASSWORD='Ci-CI-Mig-Passw0rd!'",
+              "IF SUSER_ID('cc_app') IS NULL CREATE LOGIN cc_app WITH PASSWORD='Ci-CI-App-Passw0rd!'",
+          ]:
+              cur.execute(stmt)
+          conn.close()
+          conn = pymssql.connect(server="localhost", user="sa",
+                                 password="Ci-CI-Passw0rd!", database="cc_test")
+          conn.autocommit(True)
+          cur = conn.cursor()
+          for stmt in [
+              "IF USER_ID('cc_migrate') IS NULL CREATE USER cc_migrate FOR LOGIN cc_migrate",
+              "IF USER_ID('cc_app') IS NULL CREATE USER cc_app FOR LOGIN cc_app",
+              "ALTER ROLE db_owner ADD MEMBER cc_migrate",
+              "ALTER ROLE db_datareader ADD MEMBER cc_app",
+              "ALTER ROLE db_datawriter ADD MEMBER cc_app",
+          ]:
+              cur.execute(stmt)
+          conn.close()
+          print("test database + logins ready")
+          PY
+
+      - name: Run migrations (alembic on SQL Server, migration login)
+        env:
+          DATABASE_URL: mssql+pymssql://cc_migrate:Ci-CI-Mig-Passw0rd!@localhost:1433/cc_test
+        run: alembic upgrade head
+
+      - name: Run tests (SQLite path)
+        run: pytest tests/unit tests/integration
+
+      - name: Run tests (SQL Server path, schema created by alembic)
+        env:
+          CC_TEST_DATABASE_URL: mssql+pymssql://cc_app:Ci-CI-App-Passw0rd!@localhost:1433/cc_test
+          CC_TEST_USE_ALEMBIC: "1"
+        run: pytest tests/unit tests/integration
+
+  frontend:
+    name: Frontend (type-check + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (includes TypeScript checks)
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
