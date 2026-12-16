@@ -1,4 +1,4 @@
-# --- Secrets and local environment (NEVER COMMIT) ---
+# Secrets and local environment — never commit
 .env
 .env.*
 !.env.example
@@ -6,27 +6,32 @@
 *.key
 secrets/
 
-# --- Local runtime data (volumes are mounted here in some dev setups) ---
-data/
-local/
-*.log
-logs/
-
-# --- Python ---
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
 venv/
 .pytest_cache/
-.ruff_cache/
 .mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 dist/
 build/
+tests/.tmp/
 
-# --- Node / Next.js ---
+# TypeScript build info
+tsconfig.tsbuildinfo
+
+# Local runtime artifacts
+data/
+local/
+*.db
+uploads_storage/
+logs/
+
+# Node / Next.js
 node_modules/
 .next/
 out/
@@ -34,15 +39,9 @@ next-env.d.ts
 .turbo/
 npm-debug.log*
 
-# --- IDE / OS ---
+# IDE / OS
+.DS_Store
+Thumbs.db
 .idea/
 .vscode/
 *.swp
-.DS_Store/
-Thumbs.db
-
-# --- Never commit real business data ---
-*.rfp
-*.docx.uploaded
-uploads/
-documents/
