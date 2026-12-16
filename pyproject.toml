@@ -1,3 +1,10 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff.lint]
+# Classic default ruleset (modern ruff versions enable many more rules by
+# default, several of which are false positives for FastAPI idioms, e.g.
+# B008 for `Depends(...)` in parameter defaults). Pin the ruleset so CI is
+# deterministic across ruff versions.
+select = ["E4", "E7", "E9", "F"]
